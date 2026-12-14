@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>K9 错题成长舱 2.0 · 一至九年级综合学习系统</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand"><div class="logo">错</div><div><b>K9 错题成长舱 2.0</b><small>一年级—九年级 · 本地绿色版</small></div></div>
+    <nav id="nav">
+      <button data-page="overview" class="active"><span>◫</span>学习总览</button>
+      <button data-page="pet"><span>🐾</span>宠物小窝</button>      <button data-page="entry"><span>▣</span>拍照录入</button>
+      <button data-page="book"><span>▤</span>错题本</button>
+      <button data-page="weak"><span>◉</span>薄弱点分析</button>
+      <button data-page="review"><span>↻</span>复习与练习</button>
+      <button data-page="papers"><span>▧</span>试卷中心</button>
+      <button data-page="settings"><span>⚙</span>设置与备份</button>
+    </nav>
+    <div class="side-foot">
+      <div class="privacy-dot"></div>
+      <div><b>离线优先</b><br><small>所有数据在本机 data 目录</small></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div><h1 id="pageTitle">学习总览</h1><p id="pageDesc">掌握情况、待复习任务与最近进步</p></div>
+      <div class="top-right">
+        <select id="topGrade" class="control" title="当前年级"></select>
+        <span id="today"></span>
+        <button class="pet-widget" id="petWidget" title="宠物小窝"><span id="petWidgetEmoji">🥚</span><span id="petWidgetCoins">⭐0</span></button>
+        <span class="avatar" id="avatar">孩</span>
+      </div>
+    </header>
+
+    <section class="page" id="page-overview">
+      <div class="card"><div class="toolbar"><h2>学习概况</h2><div class="filters">
+        <select id="ovSubject" class="control"><option value="">全部学科</option></select>
+        <button class="btn ghost" id="ovRefresh">刷新</button>
+      </div></div><div id="ovContent"></div></div>
+    </section>
+
+    <section class="page hidden" id="page-pet">
+      <div class="grid-2">
+        <div class="card" id="petMainCard"></div>
+        <div>
+          <div class="card" id="petQuestCard"></div>
+          <div class="card" id="petShopCard"></div>
+        </div>
+      </div>
+      <div class="card" id="petAchCard"></div>
+    </section>
+
+    <section class="page hidden" id="page-entry">
+      <div class="grid-2">
+        <div class="card">
+          <h2>① 上传作业照片</h2>
+          <p class="muted">支持点击、拖拽、Ctrl+V 粘贴。照片保存在本机；若已启用 AI，上传后会自动识别并预填下方字段。</p>
+          <div class="row"><select id="entryGrade" class="control"></select><select id="entrySubject" class="control"></select></div>
+          <div class="drop" id="drop">
+            <div class="drop-icon">＋</div>
+            <b>点击选择照片，或把照片拖到这里</b>
+            <small>jpg / png / webp，单张不超过 25MB</small>
+            <input type="file" id="file" accept="image/*" hidden>
+          </div>
+          <div id="preview" class="preview hidden"><img id="previewImg" alt="题目照片预览"></div>
+          <div class="row"><button class="btn ghost" id="aiAnalyze">AI 识别并分析</button></div>
+          <p class="hint" id="aiHint">照片上传后自动识别需先在“设置与备份”中启用 AI；未启用时可手动填写，程序仍会自动识别知识点并分析错因。</p>
+        </div>
+        <div class="card">
+          <h2>② 校对并保存错题</h2>
+          <div class="form">
+            <label>题目原文<textarea id="fStem" rows="4" placeholder="粘贴或识别题目文字"></textarea></label>
+            <div class="row">
+              <label class="grow">学生答案<input id="fStudent" placeholder="孩子写的答案"></label>
+              <label class="grow">正确答案<input id="fCorrect" placeholder="标准答案"></label>
+            </div>
+            <label>解题思路 / 解析<textarea id="fAnalysis" rows="3" placeholder="正确解法，便于以后复习"></textarea></label>
+            <div class="row">
+              <label class="grow">来源<input id="fSource" placeholder="如：七年级下册第三单元测试"></label>
+              <label>难度<select id="fDifficulty"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option></select></label>
+            </div>
+            <label>知识点标签（逗号分隔，留空自动识别）<input id="fTags" placeholder="如：圆的面积与周长,百分数与利率"></label>
+            <label>错因<input id="fError" placeholder="留空自动推断"></label>
+            <div class="row end"><button class="btn primary" id="saveQuestion">保存到错题本</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page hidden" id="page-book">
+      <div class="card">
+        <div class="toolbar"><h2>错题本</h2><div class="filters">
+          <select id="bookGrade" class="control"></select>
+          <select id="bookSubject" class="control"><option value="">全部学科</option></select>
+          <select id="bookStatus" class="control"><option value="">全部状态</option><option>待巩固</option><option>复习中</option><option>已掌握</option></select>
+          <input id="bookSearch" class="control" placeholder="搜索题干或来源">
+          <button class="btn ghost" id="bookFilter">筛选</button>
+        </div></div>
+        <div id="bookList" class="list"></div>
+      </div>
+    </section>
+
+    <section class="page hidden" id="page-weak">
+      <div class="card"><div class="toolbar"><h2>薄弱知识点排行</h2><div class="filters">
+        <select id="weakGrade" class="control"></select>
+        <select id="weakSubject" class="control"><option value="">全部学科</option></select>
+        <button class="btn ghost" id="weakRefresh">刷新</button>
+      </div></div><p class="muted">综合未掌握题数、近 30 天正确率与复习紧迫度计算。</p><div id="weakList"></div></div>
+      <div class="card"><h2>针对性讲解与变式练习</h2><p class="muted">点击左侧知识点，查看错题解析与同知识点练习题。</p><div id="weakDetail"><p class="empty">请选择一个薄弱知识点。</p></div></div>
+    </section>
+
+    <section class="page hidden" id="page-review">
+      <div class="grid-2">
+        <div class="card"><h2>今日到期复习</h2><p class="muted">按 1 / 2 / 4 / 7 / 15 / 30 天间隔安排，答对进入下一轮，答错重新从第一轮开始。</p><div id="dueList"></div></div>
+        <div class="card"><h2>知识点变式题</h2><div class="row"><select id="variGrade" class="control"></select><select id="variSubject" class="control"></select><button class="btn ghost" id="genVariants">换一组题</button></div><div id="variantList"></div></div>
+      </div>
+    </section>
+
+    <section class="page hidden" id="page-papers">
+      <div class="grid-2">
+        <div class="card"><h2>生成打印试卷</h2><div class="form">
+          <label>试卷标题<input id="pTitle" value="专项练习卷"></label>
+          <div class="row"><label class="grow">年级<select id="pGrade" class="control"></select></label><label class="grow">学科<select id="pSubject" class="control"></select></label></div>
+          <label>题数<input id="pCount" type="number" value="10" min="1" max="50"></label>
+          <label>知识点标签（逗号分隔，留空则本年级本学科随机）<input id="pTags" placeholder="如：分数四则运算,比和比例"></label>
+          <label>题目来源<select id="pSource" class="control"><option>混合</option><option>题库</option><option>错题</option></select></label>
+          <label class="check"><input type="checkbox" id="pAnswers"> 试卷末尾附答案与解析</label>
+          <div class="row end"><button class="btn primary" id="makePaper">生成试卷</button></div>
+        </div></div>
+        <div class="card"><h2>历史试卷</h2><div id="paperList"></div></div>
+      </div>
+    </section>
+
+    <section class="page hidden" id="page-settings">
+      <div class="grid-2">
+        <div class="card"><h2>基础设置</h2><div class="form">
+          <label>孩子昵称<input id="sName" placeholder="孩子"></label>
+          <label>默认年级<select id="sGrade" class="control"></select></label>
+          <label class="check"><input type="checkbox" id="sAiEnabled"> 启用 AI 识别与讲解（关闭时完全离线）</label>
+          <p class="hint">支持任何 OpenAI 兼容接口：DeepSeek、通义、智谱、Kimi、本地 Ollama 等。API Key 只保存在本机。</p>
+          <label>API 地址<input id="sBase" placeholder="https://api.deepseek.com/v1"></label>
+          <label>API Key<div style="display:flex;gap:6px"><input id="sKey" type="password" placeholder="留空表示不修改" style="flex:1"><button type="button" class="mini" id="clearKey" title="清除已保存的 Key" style="white-space:nowrap">清除</button></div></label>
+          <label>文本模型<input id="sModel" placeholder="deepseek-chat"></label>
+          <label>视觉模型（拍照识别）<input id="sVision" placeholder="支持看图的模型名"></label>
+          <div class="row"><button class="btn ghost" id="testAi">测试 AI 连接</button><button class="btn primary" id="saveSettings">保存设置</button></div>
+          <p class="hint" id="aiStatus"></p>
+        </div></div>
+        <div class="card"><h2>数据与迁移</h2><p class="muted">整个程序目录（含 data 子目录）复制到 U 盘或新电脑即可使用，无需安装。恢复备份会先自动保留旧数据库副本。</p>
+          <div class="row"><button class="btn primary" id="doBackup">导出完整备份</button><button class="btn ghost" id="doRestore">从备份恢复</button><input type="file" id="restoreFile" accept=".zip" hidden></div>
+          <div id="backupInfo" class="hint"></div>
+          <hr>
+          <h3>题库说明</h3>
+          <p class="muted" id="bankInfo">内置 K9 题库，来源与许可见 data/banks/NOTICE.md。</p>
+          <h3>使用建议</h3>
+          <ol class="muted"><li>先选择年级与学科，再拍照录入错题并人工校对答案。</li><li>每周查看薄弱点排行，针对最弱的 1–2 个知识点生成试卷。</li><li>每次复习后标记做对/做错，系统自动调整掌握度与复习间隔。</li><li>每周导出一次备份到其他盘，防止数据丢失。</li></ol>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-box"><div class="modal-head"><h2 id="modalTitle">题目详情</h2><button id="modalClose" class="icon-btn">×</button></div><div id="modalBody"></div></div></div>
+<div id="toast" class="toast hidden"></div>
+<script src="pet_art.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
