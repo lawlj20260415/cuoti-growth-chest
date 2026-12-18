@@ -132,3 +132,16 @@ code{background:#f2f5fa;padding:2px 5px;border-radius:4px}
 .ach.got{background:#f0f9ff;border-color:#b6dcff}
 .ach:not(.got){opacity:.65}
 .ach-medal{font-size:24px}
+
+/* ===== AI 增强：动画讲解浮层 ===== */
+.anim-layer{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:200;display:flex;align-items:center;justify-content:center;padding:20px}
+.anim-panel{background:var(--card,#fff);border-radius:16px;width:min(900px,96vw);max-height:94vh;overflow:auto;padding:20px 24px}
+.anim-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+.anim-head h2{margin:0}
+.anim-rate{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted-foreground,#666)}
+.anim-stage{background:#fff;border:1px solid var(--border,#e3e3e3);border-radius:12px;min-height:360px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.anim-svg{width:100%;height:auto;display:block}
+.anim-loading{padding:40px 20px;text-align:center;color:var(--muted-foreground,#666);line-height:1.8}
+.ai-variant-card{margin-top:14px}
+.ai-variant-card h3{margin-top:0}
+.btn:disabled{opacity:.5;cursor:not-allowed}

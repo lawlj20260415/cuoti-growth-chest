@@ -358,8 +358,8 @@ async function openQuestion(id) {
       <div class="row"><label class="grow">知识点<input id="edTags" value="${esc(q.tags.join(','))}"></label><label class="grow">错因<input id="edError" value="${esc(q.error_type)}"></label></div>
       <label>掌握度：${Math.round(q.mastery * 100)}%（${esc(q.status)}）</label>
       <div><b>作答记录：</b><div class="chips">${hist}</div></div>
-      <div class="row"><button class="btn ghost" id="aiExplainBtn">AI 讲解</button><button class="btn ghost" id="variBtn">同知识点练习题</button><button class="btn primary" id="edSave">保存修改</button></div>
-      <div id="explainBox"></div><div id="variBox"></div>
+      <div class="row"><button class="btn ghost" id="aiAnimBtn">动画讲解</button><button class="btn ghost" id="aiVariBtn">AI 举一反三</button><select id="aiVariDiff" class="control" title="变式题难度"><option value="easy">简单</option><option value="medium" selected>中等</option><option value="hard">困难</option><option value="harder">挑战</option></select><button class="btn ghost" id="aiExplainBtn">AI 讲解</button><button class="btn ghost" id="variBtn">题库练习题</button><button class="btn primary" id="edSave">保存修改</button></div>
+      <div id="animBox"></div><div id="aiVariBox"></div><div id="explainBox"></div><div id="variBox"></div>
     </div>`);
   $('#edGrade').onchange = () => fillSubjects($('#edSubject'), Number($('#edGrade').value));
   $('#edSave').onclick = async () => {
@@ -374,6 +374,8 @@ async function openQuestion(id) {
       toast('已保存'); closeModal(); renderBook();
     } catch (e) { toast(e.message); }
   };
+  $('#aiAnimBtn').onclick = () => openAnimation(id);
+  $('#aiVariBtn').onclick = () => openAiVariants(id, q);
   $('#aiExplainBtn').onclick = async () => {
     try {
       const r = await api('/api/ai/explain', { method: 'POST', body: { id } });
@@ -385,6 +387,203 @@ async function openQuestion(id) {
     $('#variBox').innerHTML = '<h3>同知识点变式题</h3>' + r.items.map((v, i) => `<div class="item"><b>${i + 1}. ${esc(v.text)}</b><div class="chips"><span class="chip">答案：${esc(v.answer)}</span></div><div class="muted">${esc(v.analysis || '')}</div></div>`).join('');
   };
 }
+// ==================== 智能增强：AI 动画讲解 + 举一反三 ====================
+let animTTSTimers = [];
+let animSpeaking = false;
+let animLoadSeq = 0;
+let animBlobUrl = '';
+let variLoadSeq = 0;
+
+function stopSpeechOnly() {
+  animTTSTimers.forEach(t => clearTimeout(t));
+  animTTSTimers = [];
+  animSpeaking = false;
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+}
+
+function stopNarration() {
+  stopSpeechOnly();
+  if (animBlobUrl) { URL.revokeObjectURL(animBlobUrl); animBlobUrl = ''; }
+}
+
+function ensureAnimLayer() {
+  let layer = document.getElementById('animLayer');
+  if (layer) return layer;
+  layer = document.createElement('div');
+  layer.id = 'animLayer';
+  layer.className = 'anim-layer hidden';
+  layer.innerHTML = `
+    <div class="anim-panel">
+      <div class="anim-head">
+        <h2>动画讲解</h2>
+        <div class="row">
+          <label class="anim-rate">语速<select id="animRate" class="control"><option value="1">正常</option><option value="0.8">稍慢</option><option value="1.2">稍快</option></select></label>
+          <label class="anim-rate">语音<select id="animVoice" class="control"><option value="on">开启</option><option value="off">关闭</option></select></label>
+          <button class="btn ghost" id="animReplay">重播</button>
+          <button class="btn ghost" id="animRegen">重新生成</button>
+          <button class="btn ghost" id="animClose">关闭</button>
+        </div>
+      </div>
+      <div id="animStage" class="anim-stage"></div>
+      <p class="hint" id="animStatus"></p>
+    </div>`;
+  document.body.appendChild(layer);
+  $('#animClose').onclick = () => { animLoadSeq++; stopNarration(); layer.classList.add('hidden'); };
+  layer.addEventListener('click', e => { if (e.target === layer) { animLoadSeq++; stopNarration(); layer.classList.add('hidden'); } });
+  // 播放中改「语音=关闭」立即停止朗读；语速在下一次朗读时按新值生效
+  $('#animVoice').onchange = () => { if ($('#animVoice').value === 'off') stopSpeechOnly(); };
+  return layer;
+}
+
+function speakText(text, rate) {
+  if (!window.speechSynthesis || !text) return 0;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'zh-CN';
+  u.rate = rate || 1;
+  u.pitch = 1;
+  const voices = window.speechSynthesis.getVoices();
+  const zh = voices.find(v => /zh|cmn/i.test(v.lang));
+  if (zh) u.voice = zh;
+  window.speechSynthesis.speak(u);
+  return text.length;
+}
+
+async function openAnimation(id, force) {
+  const layer = ensureAnimLayer();
+  const stage = $('#animStage');
+  const status = $('#animStatus');
+  const replay = $('#animReplay');
+  const regen = $('#animRegen');
+  const seq = ++animLoadSeq;
+  layer.classList.remove('hidden');
+  stopNarration();
+  // 先声明再绑定，避免加载期间点击“重播”触发暂时性死区；旧请求结果也不会覆盖新题目
+  let currentSVG = '', currentNarration = [];
+  replay.disabled = true;
+  regen.disabled = true;
+  replay.onclick = () => playAnimation(currentSVG, currentNarration);
+  regen.onclick = () => openAnimation(id, true);
+  status.textContent = '正在加载动画讲解…';
+  stage.innerHTML = '<div class="anim-loading">正在准备动画讲解，首次生成可能需要十几秒…</div>';
+  try {
+    let r = force ? { ok: false } : await api('/api/animation?qid=' + id);
+    if (seq !== animLoadSeq) return;
+    if (!r.ok) {
+      status.textContent = '正在用 AI 生成动画讲解（约 10–30 秒）…';
+      r = await api('/api/ai/animation', { method: 'POST', body: { id, force: !!force } });
+    }
+    if (seq !== animLoadSeq) return;
+    if (!r.ok || !r.svg) throw new Error('动画生成失败');
+    currentSVG = r.svg;
+    currentNarration = r.narration || [];
+    replay.disabled = false;
+    regen.disabled = false;
+    playAnimation(currentSVG, currentNarration);
+    status.textContent = r.cached === true ? '已缓存的动画' : 'AI 新生成的动画';
+  } catch (e) {
+    if (seq !== animLoadSeq) return;
+    currentSVG = '';
+    currentNarration = [];
+    replay.disabled = true;
+    regen.disabled = false;
+    const notEnabled = /AI 未启用/.test(e.message || '');
+    stage.innerHTML = '<div class="anim-loading">' + (notEnabled
+      ? '动画讲解需要启用 AI：请在「设置与备份」中配置 DeepSeek / 通义等接口。'
+      : '动画生成失败：' + esc(e.message) + '。可点「重新生成」重试。') + '</div>';
+    status.textContent = '';
+  }
+}
+
+function playAnimation(svg, narration) {
+  const stage = $('#animStage');
+  if (!stage) return;
+  if (!svg) return; // 失败态点重播时不再渲染裂图
+  stopNarration();
+  // 用 Blob URL 通过 <img> 加载 SVG：浏览器不会执行其中脚本，安全
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+  animBlobUrl = URL.createObjectURL(blob);
+  stage.innerHTML = `<img class="anim-svg" src="${animBlobUrl}" alt="分步动画讲解">`;
+  const img = stage.querySelector('img');
+  if (img) {
+    img.onerror = () => {
+      stage.innerHTML = '<div class="anim-loading">动画无法渲染，可点「重新生成」重试。</div>';
+      const rp = $('#animReplay'); if (rp) rp.disabled = true;
+      const rg = $('#animRegen'); if (rg) rg.disabled = false;
+    };
+  }
+  // 语音按 narration 的 begin 时间点触发；每段开始时取消上一段，语速在朗读时实时读取
+  const voiceOn = $('#animVoice') && $('#animVoice').value !== 'off';
+  if (voiceOn && narration && narration.length && window.speechSynthesis) {
+    narration.forEach(seg => {
+      const t = setTimeout(() => {
+        if ($('#animVoice') && $('#animVoice').value === 'off') return;
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+        animSpeaking = true;
+        speakText(seg.text, Number(($('#animRate') && $('#animRate').value) || 1));
+      }, Math.max(0, Number(seg.begin || 0)) * 1000);
+      animTTSTimers.push(t);
+    });
+  }
+}
+
+async function openAiVariants(id, q) {
+  const box = $('#aiVariBox');
+  if (!box) return;
+  const seq = ++variLoadSeq;
+  const diff = ($('#aiVariDiff') && $('#aiVariDiff').value) || 'medium';
+  box.innerHTML = '<div class="anim-loading">AI 正在围绕知识点出变式题…</div>';
+  try {
+    const r = await api('/api/ai/variant', { method: 'POST', body: { id, difficulty: diff, focus: q.error_type || '' } });
+    if (seq !== variLoadSeq) return; // 只认最后一次点击，避免显示成旧难度的题
+    const v = r.item;
+    box.innerHTML = `
+      <div class="answer-box ai-variant-card">
+        <h3>AI 举一反三（${esc(DIFF_LABEL[diff] || '中等')}）· 知识点：${esc(q.tags.join('、') || '本题考点')}</h3>
+        <p style="white-space:pre-wrap">${esc(v.stem)}</p>
+        <div class="row"><input id="aiVarAnswer" class="control grow" placeholder="让孩子写出答案"></div>
+        <div class="row"><button class="btn primary" id="aiVarSubmit">提交作答</button><button class="btn ghost" id="aiVarReveal">直接看答案</button></div>
+        <div id="aiVarResult"></div>
+        <div id="aiVarHistory"></div>
+      </div>`;
+    let submitted = false;
+    $('#aiVarSubmit').onclick = async () => {
+      if (submitted) return; // 防止重复提交导致记录区重复插入
+      const btn = $('#aiVarSubmit');
+      const ans = $('#aiVarAnswer').value.trim();
+      const correct = confirm('孩子做对了吗？\n点「确定」= 做对，点「取消」= 做错');
+      submitted = true;
+      btn.disabled = true;
+      try {
+        await api('/api/ai/variant/grade', { method: 'POST', body: { id: v.id, correct: !!correct, answer: ans } });
+        const r2 = await api(`/api/variants/ai?qid=${id}`);
+        toast(correct ? '答对了，宠物很开心！' : '没关系，错题才是宝贝！');
+        showAiVariantHistory(r2.items);
+      } catch (e) { submitted = false; btn.disabled = false; toast(e.message); }
+    };
+    $('#aiVarReveal').onclick = () => {
+      $('#aiVarResult').innerHTML = '<p><b>正确答案：</b>' + esc(v.answer) + '</p><p><b>解析：</b>' + esc(v.analysis) + '</p>';
+    };
+  } catch (e) {
+    if (seq !== variLoadSeq) return;
+    const notEnabled = /AI 未启用/.test(e.message || '');
+    box.innerHTML = '<div class="anim-loading">' + (notEnabled
+      ? '出题需要启用 AI：请在「设置与备份」中配置接口。'
+      : '出题失败：' + esc(e.message) + '，请重试。') + '</div>';
+  }
+}
+
+const DIFF_LABEL = { easy: '简单', medium: '中等', hard: '困难', harder: '挑战' };
+
+function showAiVariantHistory(items) {
+  const box = $('#aiVarHistory') || $('#aiVariBox');
+  if (!box || !items || !items.length) return;
+  const recent = items.slice(0, 3);
+  box.innerHTML = '<h3>本题出题记录</h3>' + recent.map(v => {
+    const mark = v.correct === 1 ? '<span class="chip green">做对</span>' : v.correct === 0 ? '<span class="chip red">做错</span>' : '<span class="chip">未作答</span>';
+    return `<div class="item"><div class="chips">${mark}<span class="chip">${esc(DIFF_LABEL[v.difficulty] || v.difficulty)}</span></div><div class="muted">${esc(v.stem).slice(0, 80)}</div><div>答案：${esc(v.answer)}</div></div>`;
+  }).join('');
+}
+
 async function quickPractice(id, correct) {
   try { const r = await api('/api/practice', { method: 'POST', body: { id, correct: !!correct, kind: '手动复习' } });
     announcePet(r.pet);

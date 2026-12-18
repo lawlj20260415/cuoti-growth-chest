@@ -245,6 +245,27 @@ def init_db() -> None:
                 config TEXT NOT NULL DEFAULT '{}',
                 items TEXT NOT NULL DEFAULT '[]'
             );
+            CREATE TABLE IF NOT EXISTS ai_variants (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                question_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                difficulty TEXT NOT NULL DEFAULT 'medium',
+                stem TEXT NOT NULL,
+                answer TEXT NOT NULL DEFAULT '',
+                analysis TEXT NOT NULL DEFAULT '',
+                tags TEXT NOT NULL DEFAULT '[]',
+                student_answer TEXT NOT NULL DEFAULT '',
+                correct INTEGER NOT NULL DEFAULT -1,
+                FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS animations (
+                question_id INTEGER PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                svg TEXT NOT NULL,
+                narration TEXT NOT NULL DEFAULT '[]',
+                FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_variants_q ON ai_variants(question_id);
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL DEFAULT ''
@@ -1007,6 +1028,9 @@ def import_backup(zip_path: Path) -> dict:
             for suffix in ("-wal", "-shm", "-journal"):
                 Path(str(DB_PATH) + suffix).unlink(missing_ok=True)
             shutil.copy2(tmp_path / "study.db", DB_PATH)
+            # 兼容旧版备份：恢复后补齐升级新增的表（ai_variants / animations），
+            # 否则旧库恢复后调用 AI 变式题与动画接口会报 "no such table"
+            init_db()
             # 只替换备份包中确实存在的目录；备份缺失时保留现有 images/papers，
             # 避免恢复一个不含图片的旧备份导致照片永久丢失
             for folder in ("images", "papers"):
@@ -1018,3 +1042,87 @@ def import_backup(zip_path: Path) -> dict:
                         shutil.move(str(dest), str(trash))
                     shutil.copytree(src, dest)
     return {"ok": True, "manifest": manifest, "rollback": str(backup_existing.name)}
+
+
+# ---------------------------------------------------------------- AI 增强：变式题与动画
+def save_variant(question_id: int, data: dict) -> int:
+    """保存一道 AI 生成的变式题，返回 id。"""
+    tags = data.get("tags") or []
+    if not isinstance(tags, list):
+        tags = [tags]
+    difficulty = str(data.get("difficulty") or "medium")[:20]
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO ai_variants(question_id, created_at, difficulty, stem, answer, analysis, tags) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (question_id, now_str(), difficulty,
+             str(data.get("stem") or ""), str(data.get("answer") or ""),
+             str(data.get("analysis") or ""),
+             json.dumps([str(t) for t in tags], ensure_ascii=False)),
+        )
+        vid = cur.lastrowid
+        # 每题只保留最近 20 条，避免反复出题把数据库与每一份备份无限撑大
+        conn.execute(
+            "DELETE FROM ai_variants WHERE question_id=? AND id NOT IN "
+            "(SELECT id FROM ai_variants WHERE question_id=? ORDER BY id DESC LIMIT 20)",
+            (question_id, question_id),
+        )
+        return vid
+
+
+def list_variants(question_id: int, limit: int = 20) -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM ai_variants WHERE question_id=? ORDER BY id DESC LIMIT ?",
+            (question_id, limit),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["tags"] = json.loads(d.get("tags") or "[]")
+        except Exception:
+            d["tags"] = []
+        out.append(d)
+    return out
+
+
+def grade_variant(variant_id: int, correct: bool, answer: str = "") -> dict:
+    """给孩子在变式题上的作答打分，并回写。"""
+    with connect() as conn:
+        conn.execute(
+            "UPDATE ai_variants SET correct=?, student_answer=? WHERE id=?",
+            (1 if correct else 0, answer, variant_id),
+        )
+        row = conn.execute("SELECT * FROM ai_variants WHERE id=?", (variant_id,)).fetchone()
+    return dict(row) if row else {}
+
+
+def save_animation(question_id: int, svg: str, narration: list[dict]) -> None:
+    """缓存一道题的动画讲解。"""
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO animations(question_id, created_at, svg, narration) VALUES(?,?,?,?) "
+            "ON CONFLICT(question_id) DO UPDATE SET "
+            "created_at=excluded.created_at, svg=excluded.svg, narration=excluded.narration",
+            (question_id, now_str(), svg, json.dumps(narration or [], ensure_ascii=False)),
+        )
+
+
+def get_animation(question_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM animations WHERE question_id=?", (question_id,)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["narration"] = json.loads(d.get("narration") or "[]")
+    except Exception:
+        d["narration"] = []
+    return d
+
+
+def delete_animation(question_id: int) -> bool:
+    with connect() as conn:
+        cur = conn.execute("DELETE FROM animations WHERE question_id=?", (question_id,))
+        return cur.rowcount > 0

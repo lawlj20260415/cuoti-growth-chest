@@ -1,0 +1,13 @@
+# 运行期数据（数据库、照片、试卷、备份）不上传
+data/
+
+# Python 缓存与日志
+__pycache__/
+*.pyc
+*.log
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

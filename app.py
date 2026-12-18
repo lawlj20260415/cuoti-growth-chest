@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import random
+import sqlite3
 import string
 import sys
 import traceback
@@ -23,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import ai
+import ai_smart
 import core
 import pet
 
@@ -90,6 +92,14 @@ class Handler(BaseHTTPRequestHandler):
     def q(self, params: dict, key: str, default: str = "") -> str:
         values = params.get(key)
         return values[0] if values else default
+
+    @staticmethod
+    def to_int(value, default: int = 0) -> int:
+        """把请求体里的 id 安全转成整数；null / 数组 / 非法字符串一律按 0 处理，不抛 500。"""
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
 
     # ------------------------------------------------------------ 静态页面
     def serve_static(self, path: str):
@@ -201,8 +211,23 @@ class Handler(BaseHTTPRequestHandler):
                 vision = s.get("ai_vision_model") or s.get("ai_model")
                 return self.json_out({
                     "ready": ai.enabled() and bool(vision),
+                    "smart_ready": ai_smart.enabled(),
                     "configured": bool(s.get("ai_api_key") and s.get("ai_base_url")),
                 })
+            if path == "/api/variants/ai":
+                qid = int(self.q(params, "qid", "0"))
+                if not qid:
+                    return self.error_out("缺少题目 id")
+                return self.json_out({"items": core.list_variants(qid)})
+            if path == "/api/animation":
+                qid = int(self.q(params, "qid", "0"))
+                if not qid:
+                    return self.error_out("缺少题目 id")
+                cached = core.get_animation(qid)
+                if not cached:
+                    return self.json_out({"ok": False, "svg": "", "narration": [], "cached": False})
+                return self.json_out({"ok": True, "svg": cached["svg"],
+                                      "narration": cached["narration"], "cached": True})
             if path == "/api/settings":
                 s = core.get_settings()
                 s["ai_api_key_set"] = bool(s.get("ai_api_key"))
@@ -216,6 +241,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RuntimeError) as exc:
             # 用户输入、配置或资源缺失类错误属于客户端可修正问题，不应当报 500
             return self.error_out(str(exc), 400)
+        except sqlite3.IntegrityError:
+            # AI 生成期间题目被删除等并发场景：关联记录已不存在，属于可重试的冲突
+            return self.error_out("题目或关联记录已不存在，请刷新后重试", 409)
         except Exception as exc:
             traceback.print_exc()
             return self.error_out(str(exc), 500)
@@ -264,12 +292,45 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_out(result)
             if path == "/api/ai/explain":
                 data = self.body_json()
-                q = core.get_question(int(data.get("id", 0)))
+                q = core.get_question(self.to_int(data.get("id")))
                 if not q:
                     return self.error_out("题目不存在", 404)
                 return self.json_out({"text": ai.explain(q, data.get("focus", ""))})
             if path == "/api/ai/test":
                 return self.json_out(ai.test_connection())
+            if path == "/api/ai/variant":
+                data = self.body_json()
+                q = core.get_question(self.to_int(data.get("id")))
+                if not q:
+                    return self.error_out("题目不存在", 404)
+                difficulty = str(data.get("difficulty", "medium"))
+                item = ai_smart.generate_variant_ai(q, difficulty, str(data.get("focus", "")))
+                vid = core.save_variant(q["id"], item)
+                return self.json_out({"ok": True, "id": vid, "item": {**item, "id": vid}})
+            if path == "/api/ai/variant/grade":
+                data = self.body_json()
+                vid = self.to_int(data.get("id"))
+                if not vid:
+                    return self.error_out("缺少变式题 id")
+                row = core.grade_variant(vid, bool(data.get("correct")), str(data.get("answer", "")))
+                if not row:
+                    return self.error_out("变式题不存在", 404)
+                return self.json_out({"ok": True, "item": row})
+            if path == "/api/ai/animation":
+                data = self.body_json()
+                q = core.get_question(self.to_int(data.get("id")))
+                if not q:
+                    return self.error_out("题目不存在", 404)
+                force = bool(data.get("force"))
+                if not force:
+                    cached = core.get_animation(q["id"])
+                    if cached:
+                        return self.json_out({"ok": True, "svg": cached["svg"],
+                                              "narration": cached["narration"], "cached": True})
+                result = ai_smart.generate_animation(q)
+                core.save_animation(q["id"], result["svg"], result["narration"])
+                return self.json_out({"ok": True, "svg": result["svg"],
+                                      "narration": result["narration"], "cached": False})
             if path == "/api/settings":
                 core.set_settings(self.body_json())
                 return self.json_out({"ok": True})
@@ -289,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/practice":
                 data = self.body_json()
                 result = core.record_practice(
-                    int(data.get("id", 0)), bool(data.get("correct")),
+                    self.to_int(data.get("id")), bool(data.get("correct")),
                     str(data.get("answer", "")), str(data.get("kind", "练习")),
                 )
                 return self.json_out(result)
@@ -316,6 +377,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RuntimeError) as exc:
             # 用户输入、配置或资源缺失类错误属于客户端可修正问题，不应当报 500
             return self.error_out(str(exc), 400)
+        except sqlite3.IntegrityError:
+            # AI 生成期间题目被删除等并发场景：关联记录已不存在，属于可重试的冲突
+            return self.error_out("题目或关联记录已不存在，请刷新后重试", 409)
         except Exception as exc:
             traceback.print_exc()
             return self.error_out(str(exc), 500)
@@ -325,13 +389,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/question":
                 data = self.body_json()
-                qid = int(data.get("id", 0))
+                qid = self.to_int(data.get("id"))
                 ok = core.update_question(qid, data)
                 return self.json_out({"ok": ok}) if ok else self.error_out("题目不存在", 404)
             return self.error_out("接口不存在", 404)
         except (ValueError, RuntimeError) as exc:
             # 用户输入、配置或资源缺失类错误属于客户端可修正问题，不应当报 500
             return self.error_out(str(exc), 400)
+        except sqlite3.IntegrityError:
+            # AI 生成期间题目被删除等并发场景：关联记录已不存在，属于可重试的冲突
+            return self.error_out("题目或关联记录已不存在，请刷新后重试", 409)
         except Exception as exc:
             traceback.print_exc()
             return self.error_out(str(exc), 500)
@@ -345,10 +412,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/paper":
                 ok = core.delete_paper(int(self.q(params, "id", "0")))
                 return self.json_out({"ok": ok})
+            if path == "/api/animation":
+                ok = core.delete_animation(int(self.q(params, "qid", "0")))
+                return self.json_out({"ok": ok})
             return self.error_out("接口不存在", 404)
         except (ValueError, RuntimeError) as exc:
             # 用户输入、配置或资源缺失类错误属于客户端可修正问题，不应当报 500
             return self.error_out(str(exc), 400)
+        except sqlite3.IntegrityError:
+            # AI 生成期间题目被删除等并发场景：关联记录已不存在，属于可重试的冲突
+            return self.error_out("题目或关联记录已不存在，请刷新后重试", 409)
         except Exception as exc:
             traceback.print_exc()
             return self.error_out(str(exc), 500)
