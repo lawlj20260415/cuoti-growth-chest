@@ -31,6 +31,9 @@ IMAGE_DIR = DATA / "images"
 PAPER_DIR = DATA / "papers"
 BANK_PATH = DATA / "banks" / "local_bank.json"
 LEGACY_BANK_PATH = DATA / "banks" / "grade6_bank.json"
+# 发布包中的内置题库放在项目根目录 banks/；data/banks/ 保留给用户自定义覆盖。
+PACKAGED_BANK_PATH = ROOT / "banks" / "local_bank.json"
+PACKAGED_LEGACY_BANK_PATH = ROOT / "banks" / "grade6_bank.json"
 BACKUP_DIR = DATA / "backups"
 MANIFEST_VERSION = 2
 
@@ -725,19 +728,57 @@ def due_questions(limit: int = 20, grade: int | None = None) -> list[dict]:
 
 _bank_cache: list[dict] | None = None
 _bank_mtime: float = 0
+_bank_key: str = ""
+_bank_path: Path | None = None
+
+
+def bank_candidates() -> list[Path]:
+    """题库候选路径：用户自定义优先，内置题库兜底。"""
+    candidates = [
+        BANK_PATH, PACKAGED_BANK_PATH,
+        LEGACY_BANK_PATH, PACKAGED_LEGACY_BANK_PATH,
+    ]
+    result: list[Path] = []
+    seen: set[str] = set()
+    for path in candidates:
+        marker = str(path.resolve()) if path.exists() else str(path)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        result.append(path)
+    return result
+
+
+def current_bank_path() -> Path | None:
+    """返回本次实际加载的题库文件，便于诊断。"""
+    return _bank_path
 
 
 def load_bank() -> list[dict]:
-    global _bank_cache, _bank_mtime
-    path = BANK_PATH if BANK_PATH.exists() else LEGACY_BANK_PATH
-    if not path.exists():
-        _bank_cache = None
-        return []
-    mtime = path.stat().st_mtime
-    if _bank_cache is None or mtime != _bank_mtime:
-        _bank_cache = json.loads(path.read_text(encoding="utf-8"))
-        _bank_mtime = mtime
-    return _bank_cache
+    global _bank_cache, _bank_mtime, _bank_key, _bank_path
+    for path in bank_candidates():
+        if not path.exists():
+            continue
+        try:
+            mtime = path.stat().st_mtime
+            key = f"{path.resolve()}|{mtime}"
+            if _bank_cache is not None and key == _bank_key:
+                return _bank_cache
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, list):
+                raise ValueError("题库根节点必须是题目数组")
+            _bank_cache = data
+            _bank_mtime = mtime
+            _bank_key = key
+            _bank_path = path
+            return _bank_cache
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"[题库] 跳过损坏文件 {path}: {exc}", file=sys.stderr)
+            continue
+    _bank_cache = None
+    _bank_key = ""
+    _bank_path = None
+    return []
 
 
 def search_bank(subject: str, grade: int | None = None, tags: list[str] | None = None,

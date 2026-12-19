@@ -183,11 +183,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_out({"items": items})
             if path == "/api/bank":
                 tags = [t for t in self.q(params, "tag").split(",") if t]
-                return self.json_out({"items": core.search_bank(
+                items = core.search_bank(
                     self.q(params, "subject", "数学"),
                     int(self.q(params, "grade", "0")) or None, tags,
                     int(self.q(params, "limit", "20")),
-                )})
+                )
+                bank_path = core.current_bank_path()
+                return self.json_out({
+                    "items": items,
+                    "bank_count": len(core.load_bank()),
+                    "bank_path": str(bank_path) if bank_path else "",
+                })
             if path == "/api/papers":
                 return self.json_out({"items": core.list_papers()})
             if path == "/api/paper":

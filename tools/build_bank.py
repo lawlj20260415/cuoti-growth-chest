@@ -2,7 +2,7 @@
 """把上游题库包裁剪为 K9 本地题库。
 
 用法：python tools/build_bank.py
-输入：data/banks/ 下的上游 JSON 包
+输入：data/banks/ 或项目根目录 banks/ 下的上游 JSON 包
 输出：data/banks/local_bank.json（1-9 年级全学科）
       data/banks/grade6_bank.json（兼容旧版本的六年级子集）
 """
@@ -17,8 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys
 sys.path.insert(0, str(ROOT))
 from latex_text import latex_to_text
-
-BANK_DIR = ROOT / "data" / "banks"
 
 SUBJECT_MAP = {
     "math": "数学", "chinese": "语文", "english": "英语", "science": "科学",
@@ -40,6 +38,11 @@ SOURCES = [
     "taxonomy-junior-high-history.json", "taxonomy-junior-high-geography.json",
     "taxonomy-junior-high-politics.json",
 ]
+
+OUTPUT_DIR = ROOT / "data" / "banks"
+PACKAGED_BANK_DIR = ROOT / "banks"
+BANK_DIR = (OUTPUT_DIR if any((OUTPUT_DIR / n).exists() for n in SOURCES)
+            else PACKAGED_BANK_DIR)
 
 
 def as_list(value):
@@ -185,11 +188,12 @@ def main():
             })
 
     out.sort(key=lambda q: (q["grade"], q["subject"], q["id"]))
-    (BANK_DIR / "local_bank.json").write_text(
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUTPUT_DIR / "local_bank.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     grade6 = [q for q in out if q["grade"] == 6]
-    (BANK_DIR / "grade6_bank.json").write_text(
+    (OUTPUT_DIR / "grade6_bank.json").write_text(
         json.dumps(grade6, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     by_grade = Counter(q["grade"] for q in out)
